@@ -167,6 +167,12 @@ static struct Settings {
 
     struct permchain *chmod_permchain; /* the --chmod-filter option */
 
+    enum UtimePolicy {
+        UTIME_NORMAL,
+        UTIME_IGNORE,
+        UTIME_DENY
+    } utime_policy;
+
     enum XAttrPolicy {
         XATTR_UNIMPLEMENTED,
         XATTR_READ_ONLY,
@@ -1310,24 +1316,34 @@ static int bindfs_utimens(const char *path, const struct timespec ts[2])
     if (real_path == NULL)
         return -errno;
 
+    switch (settings.utime_policy) {
+    case UTIME_NORMAL:
 #ifdef HAVE_UTIMENSAT
-    res = utimensat(settings.mntsrc_fd, real_path, ts, AT_SYMLINK_NOFOLLOW);
+        res = utimensat(settings.mntsrc_fd, real_path, ts, AT_SYMLINK_NOFOLLOW);
 #elif HAVE_LUTIMES
-    struct timeval tv[2];
-    tv[0].tv_sec = ts[0].tv_sec;
-    tv[0].tv_usec = ts[0].tv_nsec / 1000;
-    tv[1].tv_sec = ts[1].tv_sec;
-    tv[1].tv_usec = ts[1].tv_nsec / 1000;
-    res = lutimes(real_path, tv);
+        struct timeval tv[2];
+        tv[0].tv_sec = ts[0].tv_sec;
+        tv[0].tv_usec = ts[0].tv_nsec / 1000;
+        tv[1].tv_sec = ts[1].tv_sec;
+        tv[1].tv_usec = ts[1].tv_nsec / 1000;
+        res = lutimes(real_path, tv);
 #else
 #error "No symlink-compatible utime* function available."
 #endif
+        free(real_path);
+        if (res == -1)
+            return -errno;
 
-    free(real_path);
-    if (res == -1)
-        return -errno;
-
-    return 0;
+        return 0;
+    case UTIME_IGNORE:
+        free(real_path);
+        return 0;
+    case UTIME_DENY:
+        free(real_path);
+        return -EPERM;
+    default:
+        assert(0);
+    }
 }
 
 static int bindfs_create(const char *path, mode_t mode, struct fuse_file_info *fi)
@@ -1852,6 +1868,11 @@ static void print_usage(const char *progname)
            "  --chmod-filter=...        Change permissions of chmod requests.\n"
            "  --chmod-allow-x           Allow changing file execute bits in any case.\n"
            "\n"
+           "Utime policy:\n"
+           "  --utime-normal            Try to updating the original file timestamp (the default).\n"
+           "  --utime-ignore            Ignore timestamp changes silently.\n"
+           "  --utime-deny              Deny timestamp changes with 'permission denied'.\n"
+           "\n"
            "Extended attribute policy:\n"
            "  --xattr-none              Do not implement xattr operations.\n"
            "  --xattr-ro                Read-only xattr operations.\n"
@@ -1910,6 +1931,9 @@ enum OptionKey {
     OPTKEY_CHMOD_IGNORE,
     OPTKEY_CHMOD_DENY,
     OPTKEY_CHMOD_ALLOW_X,
+    OPTKEY_UTIME_NORMAL,
+    OPTKEY_UTIME_IGNORE,
+    OPTKEY_UTIME_DENY,
     OPTKEY_XATTR_NONE,
     OPTKEY_XATTR_READ_ONLY,
     OPTKEY_XATTR_READ_WRITE,
@@ -1991,6 +2015,16 @@ static int process_option(void *data, const char *arg, int key,
 
     case OPTKEY_CHMOD_ALLOW_X:
         settings.chmod_allow_x = 1;
+        return 0;
+
+    case OPTKEY_UTIME_NORMAL:
+        settings.utime_policy = UTIME_NORMAL;
+        return 0;
+    case OPTKEY_UTIME_IGNORE:
+        settings.utime_policy = UTIME_IGNORE;
+        return 0;
+    case OPTKEY_UTIME_DENY:
+        settings.utime_policy = UTIME_DENY;
         return 0;
 
     case OPTKEY_XATTR_NONE:
@@ -2530,6 +2564,10 @@ int main(int argc, char *argv[])
         OPT_OFFSET2("--chmod-filter=%s", "chmod-filter=%s", chmod_filter, -1),
         OPT2("--chmod-allow-x", "chmod-allow-x", OPTKEY_CHMOD_ALLOW_X),
 
+        OPT2("--utime-normal", "utime-normal", OPTKEY_UTIME_NORMAL),
+        OPT2("--utime-ignore", "utime-ignore", OPTKEY_UTIME_IGNORE),
+        OPT2("--utime-deny", "utime-deny", OPTKEY_UTIME_DENY),
+
         OPT2("--xattr-none", "xattr-none", OPTKEY_XATTR_NONE),
         OPT2("--xattr-ro", "xattr-ro", OPTKEY_XATTR_READ_ONLY),
         OPT2("--xattr-rw", "xattr-rw", OPTKEY_XATTR_READ_WRITE),
@@ -2586,6 +2624,7 @@ int main(int argc, char *argv[])
     settings.chmod_policy = CHMOD_NORMAL;
     settings.chmod_allow_x = 0;
     settings.chmod_permchain = permchain_create();
+    settings.utime_policy = UTIME_NORMAL;
     settings.xattr_policy = XATTR_READ_WRITE;
     settings.delete_deny = 0;
     settings.rename_deny = 0;

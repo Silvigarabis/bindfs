@@ -238,6 +238,25 @@ execute bits on files will still fail with a 'permission denied'.
 This option does nothing with \-\-chmod\-normal.
 
 
+.SH UTIME POLICY
+Timestamp update calls (utimens, utime, etc.) are forwarded to the source
+directory by default. This may cause ...
+...
+
+.TP
+.B --utime-normal, -o utime-normal
+Tries to update the timestamps of the underlying file. ...
+(default behavior)
+
+.TP
+.B --utime-ignore, -o utime-ignore
+Lets utime calls succeed but does nothing.
+
+.TP
+.B --utime-deny, -o utime-deny
+Makes utime calls always fail with 'permission denied'.
+
+
 .SH XATTR POLICY
 Extended attributes are mirrored by default,
 though not all underlying file systems support xattrs.
